@@ -64,7 +64,7 @@ function handle(array $payload, PhpseclibTransport $transport, ?string &$connect
         return ['ok' => true, 'pong' => true];
     }
 
-    if (!in_array($type, ['execute', 'sftp_upload', 'sftp_download', 'sftp_read'], true)) {
+    if (!in_array($type, ['execute', 'sftp_upload', 'sftp_download', 'sftp_read', 'sftp_list'], true)) {
         return ['ok' => false, 'error' => 'Unknown request type: ' . $type];
     }
 
@@ -85,6 +85,10 @@ function handle(array $payload, PhpseclibTransport $transport, ?string &$connect
             'ok' => true,
             'results' => array_map(static fn ($r) => $r->toArray(), $results),
         ];
+    }
+
+    if ($type === 'sftp_list') {
+        return ['ok'=>true,'entries'=>$transport->listDirectory((string)($payload['remotePath']??''))];
     }
 
     if ($type === 'sftp_upload') {

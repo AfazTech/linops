@@ -43,6 +43,7 @@ final class ServerConfig
         public readonly ConnectionMode $mode = ConnectionMode::SSH,
         public readonly bool $sudo = false,
         public readonly ?string $sudoUser = null,
+        public readonly ?string $hostKeyFingerprint = null,
     ) {
         $this->transportOptions = $transportOptions;
         $this->validate();
@@ -107,6 +108,9 @@ final class ServerConfig
             throw new InvalidConfigurationException('sudoUser must not be empty when set.');
         }
 
+        if ($this->hostKeyFingerprint !== null && !preg_match('~\ASHA256:[A-Za-z0-9+/]{43}\z~D', $this->hostKeyFingerprint)) {
+            throw new InvalidConfigurationException('Expected an OpenSSH SHA256 host key fingerprint.');
+        }
         if ($this->mode === ConnectionMode::LOCAL) {
             return;
         }
@@ -161,13 +165,10 @@ final class ServerConfig
 
     public function getConnectionKey(): string
     {
-        return hash('sha256', sprintf(
-            '%s:%d:%s:%s',
-            $this->host,
-            $this->port,
-            $this->username,
-            $this->mode->value,
-        ));
+        // Never reuse an authenticated worker with different credentials or host-key policy.
+        $data=$this->toArray();
+        unset($data['label']);
+        return hash('sha256',serialize($data));
     }
 
     public function getResolvedKnownHostsFile(): string
@@ -203,6 +204,7 @@ final class ServerConfig
             'mode' => $this->mode->value,
             'sudo' => $this->sudo,
             'sudoUser' => $this->sudoUser,
+            'hostKeyFingerprint' => $this->hostKeyFingerprint,
         ];
     }
 
@@ -229,6 +231,7 @@ final class ServerConfig
             mode: ConnectionMode::from((string) ($data['mode'] ?? 'ssh')),
             sudo: (bool) ($data['sudo'] ?? false),
             sudoUser: isset($data['sudoUser']) ? (string) $data['sudoUser'] : null,
+            hostKeyFingerprint: isset($data['hostKeyFingerprint']) ? (string) $data['hostKeyFingerprint'] : null,
         );
     }
 

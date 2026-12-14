@@ -120,6 +120,13 @@ final class WorkerPoolTransport
         return $data;
     }
 
+    public function listDirectory(ServerConfig $config,string $path):array
+    {
+        $decoded=$this->sendRequest($config,['type'=>'sftp_list','remotePath'=>$path]);
+        if(!is_array($decoded['entries']??null))throw new WorkerException('Invalid SFTP listing response');
+        return $decoded['entries'];
+    }
+
     /**
      * Send a single request to the worker pool and return the decoded
      * JSON response. Serialises requests per connection key, bounds total

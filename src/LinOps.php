@@ -420,6 +420,20 @@ final class LinOps
         return $this->transport->readFile($this->config, $remotePath, $maxBytes);
     }
 
+    /** SFTP is authenticated as the SSH login user, not as sudo/su. */
+    public function listDirectory(string $path):array
+    {
+        $path=\AfazTech\LinOps\FileSystem\DirectoryListing::path($path);
+        return $this->config->isLocal()
+            ?\AfazTech\LinOps\FileSystem\DirectoryListing::local($path)
+            :$this->transport->listDirectory($this->config,$path);
+    }
+
+    public function walkDirectory(string $path,array $exclude=[],int $maxDepth=12,int $maxEntries=50000,float $timeout=300):array
+    {
+        return \AfazTech\LinOps\FileSystem\DirectoryListing::walk($this->listDirectory(...),$path,$exclude,$maxDepth,$maxEntries,$timeout);
+    }
+
     // ─── Command execution ─────────────────────────────────────────────────
 
     public function execute(string $command, ?float $timeout = null): CommandResult

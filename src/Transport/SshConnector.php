@@ -75,7 +75,7 @@ final class SshConnector
 
     private static function verifyHostKey(SSH2 $ssh, ServerConfig $config): void
     {
-        if ($config->hostKeyPolicy === HostKeyPolicy::INSECURE) {
+        if ($config->hostKeyFingerprint === null && $config->hostKeyPolicy === HostKeyPolicy::INSECURE) {
             return;
         }
 
@@ -98,6 +98,11 @@ final class SshConnector
             throw new HostKeyVerificationException('Unparseable server host key.');
         }
 
+        if ($config->hostKeyFingerprint !== null) {
+            self::verifyFingerprint($config->hostKeyFingerprint,$parts[1]);
+            return;
+        }
+
         HostKeyVerifier::verify(
             $config->hostKeyPolicy,
             $config->host,
@@ -106,6 +111,15 @@ final class SshConnector
             $parts[1],
             $config->getResolvedKnownHostsFile(),
         );
+    }
+
+    /** Explicit pinning is authoritative and is checked before authentication. */
+    public static function verifyFingerprint(string $expected,string $base64Key):void
+    {
+        $blob=base64_decode($base64Key,true);
+        if($blob===false||$blob==='')throw new HostKeyVerificationException('Invalid SSH host key.');
+        $actual='SHA256:'.rtrim(base64_encode(hash('sha256',$blob,true)),'=');
+        if(!hash_equals($expected,$actual))throw new HostKeyVerificationException('SSH host key fingerprint mismatch.');
     }
 
     private static function buildCredential(ServerConfig $config): mixed
