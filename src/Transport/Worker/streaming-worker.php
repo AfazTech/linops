@@ -174,7 +174,10 @@ function handleShell($stdout, $stdin, array $payload): never
     $ssh->setTimeout(10.0);
 
     try {
-        $initial = $ssh->read('', SSH2::READ_SIMPLE);
+        $config=ServerConfig::fromArray((array)$payload['config']);
+        $initial=$config->suUser!==null
+            ?\AfazTech\LinOps\Transport\SuChannel::interactive($ssh,$config,max(30,$config->connectionTimeout))
+            :$ssh->read('',SSH2::READ_SIMPLE);
     } catch (\Throwable $e) {
         emit($stdout, ['type' => 'error', 'message' => 'Failed to open shell: ' . $e->getMessage()]);
         exit(1);
@@ -454,6 +457,13 @@ try {
     $ssh = connectSsh($startPayload);
 } catch (\Throwable $e) {
     emit($stdout, ['type' => 'error', 'message' => 'Connection failed: ' . $e->getMessage()]);
+    exit(1);
+}
+
+if (!empty($startPayload['config']['suUser'])) {
+    // Do not silently run streaming commands under the original user.
+    $ssh->disconnect();
+    emit($stdout,['type'=>'error','message'=>'Use capture or openPtySession for SU. Streaming command elevation is not supported.']);
     exit(1);
 }
 

@@ -99,15 +99,15 @@ final class LinOps
                 throw new \InvalidArgumentException('Batch requires named callable operations.');
             }
         }
-        $results = [];
-        foreach ($operations as $name => $operation) {
-            try {
-                $results[$name] = ['success'=>true,'value'=>$operation($this),'error'=>null];
-            } catch (\Throwable $e) {
-                // Do not leak credentials or temporary URLs in batch diagnostics.
-                $results[$name] = ['success'=>false,'value'=>null,'error'=>$e::class];
-            }
+        $futures=[];
+        foreach ($operations as $name=>$operation) {
+            $futures[$name]=\Amp\async(function()use($operation):array{
+                try{return ['success'=>true,'value'=>$operation($this),'error'=>null];}
+                catch(\Throwable $e){return ['success'=>false,'value'=>null,'error'=>$e::class];}
+            });
         }
+        $results=[];
+        foreach($futures as $name=>$future)$results[$name]=$future->await();
         return $results;
     }
 
@@ -470,6 +470,8 @@ final class LinOps
             // CommandExecutor handles sudo wrapping itself.
             return $this->executor->executeSingle($this->config, $command, $timeout);
         }
+
+        if ($this->config->suUser!==null)throw new \LogicException('Use capture or openPtySession for SU; streaming command elevation is not supported.');
 
         if ($onChunk === null) {
             throw new \InvalidArgumentException(

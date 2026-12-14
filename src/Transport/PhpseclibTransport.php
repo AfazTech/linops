@@ -95,6 +95,10 @@ final class PhpseclibTransport implements SshTransportInterface
             foreach ($commands as $command) {
                 $start = microtime(true);
                 try {
+                    if ($this->config->suUser!==null) {
+                        $results[]=SuChannel::capture($this->ssh,$this->config,$command,$timeoutOverride??$previousTimeout);
+                        continue;
+                    }
                     $stdout = $this->ssh->exec($command);
                     $exitCode = $this->ssh->getExitStatus();
                     $results[] = new CommandResult(
@@ -109,9 +113,14 @@ final class PhpseclibTransport implements SshTransportInterface
                     $results[] = new CommandResult(
                         command: $command,
                         success: false,
-                        error: $e->getMessage(),
+                        error: $this->config->suUser!==null?'SU command failed or status unknown.':$e->getMessage(),
                         duration: microtime(true) - $start,
                     );
+                    if ($this->config->suUser!==null) {
+                        // Subsequent commands in this request must not execute on a stale session.
+                        foreach (array_slice($commands,count($results)) as $remaining) $results[]=new CommandResult(command:$remaining,success:false,error:'Not executed after SU failure.');
+                        break;
+                    }
                 }
             }
         } finally {

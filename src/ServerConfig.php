@@ -44,6 +44,8 @@ final class ServerConfig
         public readonly bool $sudo = false,
         public readonly ?string $sudoUser = null,
         public readonly ?string $hostKeyFingerprint = null,
+        public readonly ?string $suUser = null,
+        #[\SensitiveParameter] public readonly ?string $suPassword = null,
     ) {
         $this->transportOptions = $transportOptions;
         $this->validate();
@@ -106,6 +108,15 @@ final class ServerConfig
 
         if ($this->sudoUser !== null && trim($this->sudoUser) === '') {
             throw new InvalidConfigurationException('sudoUser must not be empty when set.');
+        }
+
+        if ($this->suUser !== null) {
+            if ($this->mode!==ConnectionMode::SSH||$this->sudo||!preg_match('/\A[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}\z/D',$this->suUser))
+                throw new InvalidConfigurationException('SU requires SSH, a valid target user, and no simultaneous sudo.');
+            if ($this->suPassword!==null&&($this->suPassword===''||strlen($this->suPassword)>4096||preg_match('/[\x00-\x1f\x7f]/',$this->suPassword)))
+                throw new InvalidConfigurationException('Invalid SU password.');
+        } elseif ($this->suPassword!==null) {
+            throw new InvalidConfigurationException('SU password requires a target user.');
         }
 
         if ($this->hostKeyFingerprint !== null && !preg_match('~\ASHA256:[A-Za-z0-9+/]{43}\z~D', $this->hostKeyFingerprint)) {
@@ -205,6 +216,8 @@ final class ServerConfig
             'sudo' => $this->sudo,
             'sudoUser' => $this->sudoUser,
             'hostKeyFingerprint' => $this->hostKeyFingerprint,
+            'suUser' => $this->suUser,
+            'suPassword' => $this->suPassword,
         ];
     }
 
@@ -232,6 +245,8 @@ final class ServerConfig
             sudo: (bool) ($data['sudo'] ?? false),
             sudoUser: isset($data['sudoUser']) ? (string) $data['sudoUser'] : null,
             hostKeyFingerprint: isset($data['hostKeyFingerprint']) ? (string) $data['hostKeyFingerprint'] : null,
+            suUser: isset($data['suUser']) ? (string)$data['suUser'] : null,
+            suPassword: isset($data['suPassword']) ? (string)$data['suPassword'] : null,
         );
     }
 
@@ -253,6 +268,8 @@ final class ServerConfig
             'mode' => $this->mode->value,
             'sudo' => $this->sudo,
             'sudoUser' => $this->sudoUser,
+            'suUser' => $this->suUser,
+            'suPassword' => $this->suPassword!==null?'***':null,
         ];
     }
 }
