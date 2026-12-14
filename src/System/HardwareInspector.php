@@ -26,6 +26,22 @@ final class HardwareInspector
         return self::parse($this->gather($config));
     }
 
+    /** CPU-only inventory without querying SMART, DMI, or storage devices. */
+    public function inspectCpu(ServerConfig $config): ?CpuHardwareInfo
+    {
+        $result=$this->executor->executeSingle($config,<<<'SH'
+echo "===SRC:cpuinfo==="
+cat /proc/cpuinfo 2>/dev/null || true
+echo "===SRC:lscpu==="
+if command -v lscpu >/dev/null 2>&1; then LC_ALL=C lscpu -J 2>/dev/null || true; fi
+echo "===END==="
+SH
+        );
+        if(!$result->success)return null;
+        $unavailable=[];
+        return self::parseCpu(self::splitSections((string)$result->stdout),$unavailable);
+    }
+
     private function gather(ServerConfig $config): string
     {
         $script = <<<'SH'

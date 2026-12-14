@@ -19,6 +19,7 @@ final class DiskInfo
         public readonly ?int $inodeAvailable,
         public readonly ?float $inodeUsagePercent,
         public readonly bool $available,
+        public readonly ?int $dfUsagePercent = null,
     ) {
     }
 

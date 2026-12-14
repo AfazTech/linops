@@ -99,6 +99,8 @@ final class LinOps
                 throw new \InvalidArgumentException('Batch requires named callable operations.');
             }
         }
+        $this->executor->beginBatch();
+        try {
         $futures=[];
         foreach ($operations as $name=>$operation) {
             $futures[$name]=\Amp\async(function()use($operation):array{
@@ -109,6 +111,7 @@ final class LinOps
         $results=[];
         foreach($futures as $name=>$future)$results[$name]=$future->await();
         return $results;
+        }finally{$this->executor->endBatch();}
     }
 
     private function completeOutput(string $command,int $timeout=120): string
@@ -158,9 +161,9 @@ final class LinOps
      * @param list<string>|null $mountPoints
      * @return list<DiskInfo>
      */
-    public function getDisks(?array $mountPoints = null, bool $includePseudo = false): array
+    public function getDisks(?array $mountPoints = null, bool $includePseudo = false, bool $localOnly = false): array
     {
-        return $this->resourceMonitor->getDisks($this->config, $mountPoints, $includePseudo);
+        return $this->resourceMonitor->getDisks($this->config, $mountPoints, $includePseudo, $localOnly);
     }
 
     /**
@@ -187,6 +190,11 @@ final class LinOps
             ],
             $this->resourceMonitor->getDisks($this->config, $mountPoints, $includePseudo),
         );
+    }
+
+    public function getCpuHardwareInfo(): ?\AfazTech\LinOps\Result\CpuHardwareInfo
+    {
+        return $this->hardwareInspector->inspectCpu($this->config);
     }
 
     public function getHardwareInfo(): HardwareInfo

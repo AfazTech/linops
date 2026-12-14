@@ -40,6 +40,7 @@ final class ResourceMonitor
         );
 
         $result = $this->executor->executeSingle($config, $command, $sampleInterval + 5.0);
+        if(!$result->success)throw new \RuntimeException('CPU data unavailable.');
         $output = (string) $result->stdout;
         $sections = explode('---', $output);
 
@@ -102,6 +103,7 @@ final class ResourceMonitor
     public function getMemory(ServerConfig $config): MemoryInfo
     {
         $result = $this->executor->executeSingle($config, 'cat /proc/meminfo');
+        if(!$result->success)throw new \RuntimeException('Memory data unavailable.');
         $values = [];
 
         foreach (explode("\n", (string) $result->stdout) as $line) {
@@ -111,6 +113,7 @@ final class ResourceMonitor
         }
 
         $total = $values['MemTotal'] ?? 0;
+        if($total<=0)throw new \RuntimeException('Invalid memory total.');
         $free = $values['MemFree'] ?? 0;
         $available = $values['MemAvailable'] ?? $free;
         $cached = $values['Cached'] ?? 0;
@@ -144,13 +147,14 @@ final class ResourceMonitor
         ServerConfig $config,
         ?array $mountPoints = null,
         bool $includePseudo = false,
+        bool $localOnly = false,
     ): array {
-        $result = $this->executor->executeSingle($config, 'df -PTk');
+        $result = $this->executor->executeSingle($config, 'LC_ALL=C df '.($localOnly?'-lPTk':'-PTk'));
         if (!$result->success) {
             return [];
         }
 
-        $inodeMap = $this->readInodes($config);
+        $inodeMap = $this->readInodes($config,$localOnly);
 
         $disks = [];
         $seen = [];
@@ -165,7 +169,7 @@ final class ResourceMonitor
             }
 
             $type = $parts[1];
-            $mount = $parts[6];
+            $mount = implode(' ',array_slice($parts,6));
 
             if (in_array($type, self::KERNEL_FS, true)) {
                 continue;
@@ -204,6 +208,7 @@ final class ResourceMonitor
                 inodeAvailable: $inode['available'] ?? null,
                 inodeUsagePercent: $inode['percent'] ?? null,
                 available: true,
+                dfUsagePercent: preg_match('/^\d+%$/D',$parts[5])?(int)$parts[5]:null,
             );
         }
 
@@ -213,9 +218,9 @@ final class ResourceMonitor
     /**
      * @return array<string, array{total: int, used: int, available: int, percent: float}>
      */
-    private function readInodes(ServerConfig $config): array
+    private function readInodes(ServerConfig $config,bool $localOnly=false): array
     {
-        $result = $this->executor->executeSingle($config, 'df -iP');
+        $result = $this->executor->executeSingle($config, 'LC_ALL=C df '.($localOnly?'-liP':'-iP'));
         if (!$result->success) {
             return [];
         }
@@ -233,7 +238,7 @@ final class ResourceMonitor
             $total = (int) $parts[1];
             $used = (int) $parts[2];
             $free = (int) $parts[3];
-            $mount = $parts[5];
+            $mount = implode(' ',array_slice($parts,5));
 
             if ($total < 0) {
                 continue;

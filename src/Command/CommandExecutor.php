@@ -20,6 +20,13 @@ use Amp\Cancellation;
 final class CommandExecutor
 {
     private readonly LocalCommandRunner $localRunner;
+    private ?BatchCommandQueue $batchQueue=null;
+
+    public function beginBatch():void {
+        if($this->batchQueue!==null)throw new \LogicException('Nested batches are not supported.');
+        $this->batchQueue=new BatchCommandQueue();
+    }
+    public function endBatch():void {$this->batchQueue=null;}
 
     public function __construct(
         private readonly WorkerPoolTransport $transport,
@@ -44,6 +51,11 @@ final class CommandExecutor
             static fn (string $c): string => $config->wrapCommand($c),
             $commands,
         );
+
+        if($this->batchQueue!==null&&$config->mode===ConnectionMode::SSH&&$cancellation===null&&$wrapped!==[]){
+            return $this->batchQueue->submit($config->getConnectionKey().':'.serialize($timeout),$wrapped,
+                fn(array $commands)=>$this->transport->execute($config,$commands,$timeout));
+        }
 
         return match ($config->mode) {
             ConnectionMode::SSH => $this->transport->execute(

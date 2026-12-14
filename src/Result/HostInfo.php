@@ -15,6 +15,7 @@ final class HostInfo
         public readonly string $architecture,
         public readonly float $uptimeSeconds,
         public readonly int $logicalCpuCount,
+        public readonly ?string $prettyName = null,
     ) {
     }
 
