@@ -38,7 +38,9 @@ final class SuChannel
             if(!$sent&&preg_match('/(?:^|[\n ])password:\s*(?:\*{3,}[^\n]*)?$/i',$tail)){
                 if($config->suPassword===null)throw new \RuntimeException('SU requires a password.');
                 $sent=true;
-                if(!$ssh->write($config->suPassword."\n"))throw new \RuntimeException('Unable to answer SU prompt.');
+                // phpseclib SSH2::write() returns void; failure is reported by an exception.
+                try{$ssh->write($config->suPassword."\n");}
+                catch(\Throwable){throw new \RuntimeException('Unable to answer SU prompt.');}
                 // Never retain an authentication transcript after sending the secret.
                 $buffer='';
             }
