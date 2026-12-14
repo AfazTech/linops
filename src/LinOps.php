@@ -85,6 +85,58 @@ final class LinOps
         $this->virtualizationInspector = new VirtualizationInspector($this->executor);
     }
 
+    /** Execute a named set of operations on this instance and its shared SSH worker.
+     * Each operation keeps its native result type. SSH requests are serialized on the
+     * connection; a transport failure can require reconnection. No automatic replay.
+     *
+     * @param array<string, callable(self): mixed> $operations
+     * @return array<string, array{success:bool, value:mixed, error:?string}>
+     */
+    public function batch(array $operations): array
+    {
+        foreach ($operations as $name => $operation) {
+            if (!is_string($name) || $name === '' || !is_callable($operation)) {
+                throw new \InvalidArgumentException('Batch requires named callable operations.');
+            }
+        }
+        $results = [];
+        foreach ($operations as $name => $operation) {
+            try {
+                $results[$name] = ['success'=>true,'value'=>$operation($this),'error'=>null];
+            } catch (\Throwable $e) {
+                // Do not leak credentials or temporary URLs in batch diagnostics.
+                $results[$name] = ['success'=>false,'value'=>null,'error'=>$e::class];
+            }
+        }
+        return $results;
+    }
+
+    private function completeOutput(string $command,int $timeout=120): string
+    {
+        $result=$this->execute($command,$timeout);
+        if (!$result->success || $result->exitCode !== 0 || !is_string($result->stdout)) {
+            throw new \RuntimeException('Remote operation failed.');
+        }
+        return $result->stdout;
+    }
+
+    public function hosting(): \AfazTech\LinOps\ControlPanel\HostingInspector
+    {
+        return new \AfazTech\LinOps\ControlPanel\HostingInspector(fn(string $cmd,int $timeout)=>$this->completeOutput($cmd,$timeout));
+    }
+
+    public function createPanelLoginUrl(string $type, array $allowedHost = []): string
+    {
+        $server=$allowedHost+['name'=>$this->config->host,'ip'=>$this->config->host];
+        $raw=$this->completeOutput(\AfazTech\LinOps\ControlPanel\PanelLogin::command($type),30);
+        return \AfazTech\LinOps\ControlPanel\PanelLogin::url($type,$raw,$server,[]);
+    }
+
+    public function jetBackup(): \AfazTech\LinOps\Backup\JetBackupClient
+    {
+        return new \AfazTech\LinOps\Backup\JetBackupClient(fn(string $cmd)=>$this->completeOutput($cmd,120));
+    }
+
     // ─── System ────────────────────────────────────────────────────────────
 
     public function getHostInfo(): HostInfo
