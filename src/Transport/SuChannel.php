@@ -24,16 +24,16 @@ final class SuChannel
             $chunk=self::read($ssh,$deadline);
             if($chunk===null)break;
             $buffer.=$chunk;
-            if(strlen($buffer)>65536)throw new \RuntimeException('SU startup output exceeded limit.');
             $plain=str_replace("\r",'',$buffer);
             if(preg_match('/(?:^|\n)'.preg_quote($marker.'_READY:','/').'([a-zA-Z0-9_.-]+)\n/',$plain,$m,PREG_OFFSET_CAPTURE)){
                 if($m[1][0]!==$config->suUser)throw new \RuntimeException('SU identity mismatch.');
                 // Preserve bytes after the marker (including terminal CRs).
                 $end=strpos($buffer,$marker.'_READY:');
                 $end=$end===false?false:strpos($buffer,"\n",$end);
-                if($end===false)throw new \RuntimeException('Incomplete SU ready marker.');
+                if($end===false||$end>65536)throw new \RuntimeException('Invalid SU ready marker.');
                 return substr($buffer,$end+1);
             }
+            if(strlen($buffer)>65536)throw new \RuntimeException('SU startup output exceeded limit.');
             $tail=substr($plain,-512);
             if(!$sent&&preg_match('/(?:^|[\n ])password:\s*(?:\*{3,}[^\n]*)?$/i',$tail)){
                 if($config->suPassword===null)throw new \RuntimeException('SU requires a password.');
@@ -62,7 +62,7 @@ final class SuChannel
         $script='umask 077; d=$(mktemp -d) || exit 125; trap '.escapeshellarg('rm -rf -- "$d"').' EXIT HUP INT TERM; '
             .'/bin/sh -c '.escapeshellarg($command).' </dev/null >"$d/out" 2>"$d/err"; rc=$?; '
             .'printf "\\n%s:%s\\n" '.escapeshellarg($marker.'_RESULT').' "$rc"; '
-            .'base64 -w0 -- "$d/out" && printf "\\n" && base64 -w0 -- "$d/err" && printf "\\n%s\\n" '.escapeshellarg($marker.'_END');
+            .'base64 -w0 -- "$d/out" && printf "\\n" && base64 -w0 -- "$d/err" && rm -rf -- "$d" && printf "\\n%s\\n" '.escapeshellarg($marker.'_END');
         $failed=false;
         try{
             $buffer=self::start($ssh,$config,$script,$marker,$deadline);
