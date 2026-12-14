@@ -151,18 +151,7 @@ final class PhpseclibTransport implements SshTransportInterface
     /** List remote metadata using the existing SFTP connection. */
     public function listDirectory(string $path):array
     {
-        $path=\AfazTech\LinOps\FileSystem\DirectoryListing::path($path);
-        $sftp=$this->getSftp();
-        // Reject symlink components, including the requested directory itself.
-        $current='';
-        foreach(array_filter(explode('/',$path),'strlen') as $component){
-            $current.='/'.$component;
-            $stat=$sftp->lstat($current);
-            if(!is_array($stat)||($stat['type']??null)!==2)throw new \RuntimeException('Directory unavailable or contains symlink');
-        }
-        $raw=$sftp->rawlist($path);
-        if(!is_array($raw))throw new \RuntimeException('SFTP listing failed');
-        return \AfazTech\LinOps\FileSystem\DirectoryListing::entries($raw);
+        return \AfazTech\LinOps\FileSystem\DirectoryListing::sftp($this->getSftp(),$path);
     }
 
     /**

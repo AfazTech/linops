@@ -30,6 +30,13 @@ final class CommandResult
      */
     public static function fromArray(array $data): self
     {
+        foreach(['stdout','stderr'] as $field){
+            if(isset($data[$field.'_base64'])){
+                $value=base64_decode((string)$data[$field.'_base64'],true);
+                if($value===false)throw new \RuntimeException('Invalid encoded command output.');
+                $data[$field]=$value;
+            }
+        }
         return new self(
             command: (string) $data['command'],
             success: (bool) $data['success'],

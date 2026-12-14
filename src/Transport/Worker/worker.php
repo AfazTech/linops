@@ -83,7 +83,15 @@ function handle(array $payload, PhpseclibTransport $transport, ?string &$connect
 
         return [
             'ok' => true,
-            'results' => array_map(static fn ($r) => $r->toArray(), $results),
+            'results' => array_map(static function ($r):array {
+                $row=$r->toArray();
+                foreach(['stdout','stderr'] as $field){
+                    if(is_string($row[$field])&&preg_match('//u',$row[$field])!==1){
+                        $row[$field.'_base64']=base64_encode($row[$field]);$row[$field]=null;
+                    }
+                }
+                return $row;
+            },$results),
         ];
     }
 

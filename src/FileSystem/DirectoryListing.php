@@ -25,6 +25,20 @@ final class DirectoryListing
         }
         return $rows;
     }
+    public static function sftp(\phpseclib3\Net\SFTP $sftp,string $path):array
+    {
+        $path=\AfazTech\LinOps\FileSystem\DirectoryListing::path($path);
+        // Reject symlink components, including the requested directory itself.
+        $current='';
+        foreach(array_filter(explode('/',$path),'strlen') as $component){
+            $current.='/'.$component;
+            $stat=$sftp->lstat($current);
+            if(!is_array($stat)||($stat['type']??null)!==2)throw new \RuntimeException('Directory unavailable or contains symlink');
+        }
+        $raw=$sftp->rawlist($path);
+        if(!is_array($raw))throw new \RuntimeException('SFTP listing failed');
+        return \AfazTech\LinOps\FileSystem\DirectoryListing::entries($raw);
+    }
     public static function local(string $path):array
     {
         $path=self::path($path);
