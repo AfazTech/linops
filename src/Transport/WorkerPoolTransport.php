@@ -10,6 +10,9 @@ use AfazTech\LinOps\Result\CommandResult;
 use AfazTech\LinOps\Result\SftpTransferResult;
 use AfazTech\LinOps\ServerConfig;
 use Amp\Cancellation;
+use Amp\CompositeCancellation;
+use Amp\CancelledException;
+use Amp\TimeoutCancellation;
 use Amp\Process\Process;
 use Amp\Sync\LocalMutex;
 use Amp\Sync\LocalSemaphore;
@@ -36,12 +39,19 @@ final class WorkerPoolTransport
     /** @var list<string> */
     private array $lru = [];
 
+    private readonly LocalSemaphore $capacity;
+
     public function __construct(
         private readonly int $maxWorkers = 10,
         private readonly string $phpBinary = PHP_BINARY,
         private readonly ?string $workerScript = null,
         private readonly Semaphore $semaphore = new LocalSemaphore(10),
+        private readonly ?float $queueTimeout = null,
     ) {
+        if ($maxWorkers < 1 || ($queueTimeout !== null && (!is_finite($queueTimeout) || $queueTimeout <= 0))) {
+            throw new \InvalidArgumentException('Invalid worker pool capacity or queue timeout.');
+        }
+        $this->capacity = new LocalSemaphore($maxWorkers);
     }
 
     /**
@@ -141,13 +151,39 @@ final class WorkerPoolTransport
         array $payload,
         ?Cancellation $cancellation = null,
     ): array {
-        $semLock = $this->semaphore->acquire($cancellation);
+        $queuedAt = hrtime(true);
         $key = $config->getConnectionKey();
         $mutex = $this->mutexes[$key] ??= new LocalMutex();
-        $mutexLock = $mutex->acquire($cancellation);
-        $this->active[$key] = true;
+        $queueTimer = $this->queueTimeout === null ? null : new TimeoutCancellation($this->queueTimeout);
+        $queueCancellation = self::combine($cancellation, $queueTimer);
+        $mutexLock = $capacityLock = $semLock = null;
+        $handle = null;
+        $startedAt = null;
+        $queueMs = null;
 
         try {
+            // Waiters on the same connection must not reserve global worker slots.
+            $mutexLock = $mutex->acquire($queueCancellation);
+            $capacityLock = $this->capacity->acquire($queueCancellation);
+            $semLock = $this->semaphore->acquire($queueCancellation);
+            $queueCancellation?->throwIfRequested();
+            $queueMs = (int) ((hrtime(true) - $queuedAt) / 1000000);
+            $startedAt = hrtime(true);
+            $this->active[$key] = true;
+
+            // Start the execution watchdog only after obtaining all locks.
+            // Each command has its own existing remote timeout. Include connect,
+            // SU/handshake overhead and a margin for the worker IPC response.
+            $executionTimer = null;
+            if (($payload['type'] ?? null) === 'execute') {
+                $timeout = (float) ($payload['timeout'] ?? $config->commandTimeout);
+                if (is_finite($timeout) && $timeout > 0) {
+                    $executionTimer = new TimeoutCancellation(
+                        2 * $config->connectionTimeout + max(1, count($payload['commands'] ?? [])) * ($timeout + 10) + 10
+                    );
+                }
+            }
+            $executionCancellation = self::combine($cancellation, $executionTimer);
             $handle = $this->acquireWorker($config);
 
             $request = json_encode(
@@ -156,28 +192,68 @@ final class WorkerPoolTransport
             ) . "\n";
 
             $handle->process->getStdin()->write($request);
-
-            $line = $handle->readLine($cancellation);
+            $line = $handle->readLine($executionCancellation);
             $decoded = json_decode($line, true);
+            $executionMs = (int) ((hrtime(true) - $startedAt) / 1000000);
 
             if (!is_array($decoded)) {
-                $handle->invalidate();
-                throw new WorkerException('Worker returned invalid JSON.');
+                throw new WorkerException('Worker returned invalid JSON.', phase: 'execution', failure: 'invalid_response', queueMs: $queueMs, executionMs: $executionMs);
             }
 
             if (($decoded['ok'] ?? false) !== true) {
-                $handle->invalidate();
-                throw new WorkerException((string) ($decoded['error'] ?? 'Worker error'));
+                $remoteType = $decoded['errorType'] ?? null;
+                if (!is_string($remoteType) || !preg_match('/\A[A-Za-z_][A-Za-z0-9_\\\\]{0,179}\z/D', $remoteType)) {
+                    $remoteType = null;
+                }
+                throw new WorkerException((string) ($decoded['error'] ?? 'Worker error'), phase: 'execution',
+                    failure: 'worker_response', remoteType: $remoteType, queueMs: $queueMs, executionMs: $executionMs);
             }
 
             $this->touch($key);
-
             return $decoded;
+        } catch (\Throwable $e) {
+            // Never reuse a process after an interrupted or malformed request.
+            // In particular a late reply must not be consumed by the next caller.
+            if ($handle !== null) {
+                $handle->invalidate();
+                unset($this->workers[$key]);
+                $this->lru = array_values(array_filter($this->lru, static fn (string $k) => $k !== $key));
+            }
+            if ($e instanceof CancelledException) {
+                if ($cancellation?->isRequested()) {
+                    throw $e;
+                }
+                if ($startedAt === null && $queueTimer?->isRequested()) {
+                    throw new WorkerException('Worker queue timeout.', previous: $e, phase: 'queue', failure: 'queue_timeout',
+                        queueMs: (int) ((hrtime(true) - $queuedAt) / 1000000));
+                }
+                if ($startedAt !== null && isset($executionTimer) && $executionTimer->isRequested()) {
+                    throw new WorkerException('Worker execution watchdog timeout.', previous: $e, phase: 'execution', failure: 'execution_timeout',
+                        queueMs: $queueMs, executionMs: (int) ((hrtime(true) - $startedAt) / 1000000));
+                }
+                throw $e;
+            }
+            if ($e instanceof WorkerException && $e->phase !== null) {
+                throw $e;
+            }
+            if ($startedAt === null) {
+                throw $e;
+            }
+            throw new WorkerException($e->getMessage(), previous: $e, phase: 'execution', failure: 'transport_failure',
+                remoteType: $e::class, queueMs: $queueMs, executionMs: (int) ((hrtime(true) - $startedAt) / 1000000));
         } finally {
-            unset($this->active[$key]);
-            $mutexLock->release();
-            $semLock->release();
+            if ($startedAt !== null) {
+                unset($this->active[$key]);
+            }
+            $semLock?->release();
+            $capacityLock?->release();
+            $mutexLock?->release();
         }
+    }
+
+    private static function combine(?Cancellation $a, ?Cancellation $b): ?Cancellation
+    {
+        return $a === null ? $b : ($b === null ? $a : new CompositeCancellation($a, $b));
     }
 
     private function acquireWorker(ServerConfig $config): WorkerHandle
@@ -189,8 +265,16 @@ final class WorkerPoolTransport
             return $this->workers[$key];
         }
 
+        if (isset($this->workers[$key])) {
+            $old = $this->workers[$key];
+            unset($this->workers[$key]);
+            $old->invalidate();
+        }
         if (count($this->workers) >= $this->maxWorkers) {
             $this->evictLeastRecentlyUsed();
+        }
+        if (count($this->workers) >= $this->maxWorkers) {
+            throw new WorkerException('Worker capacity exhausted.');
         }
 
         $handle = $this->spawnWorker();
@@ -227,12 +311,14 @@ final class WorkerPoolTransport
                 continue;
             }
 
-            $this->workers[$key]->close();
+            $worker = $this->workers[$key];
             unset($this->workers[$key]);
             $this->lru = array_values(array_filter(
                 $this->lru,
                 static fn (string $k): bool => $k !== $key,
             ));
+            // Remove from the pool before close can yield to another fiber.
+            $worker->close();
             return;
         }
     }

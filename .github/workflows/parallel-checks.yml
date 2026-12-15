@@ -24,4 +24,5 @@ jobs:
       - run: php tests/jetbackup-named-smoke.php
 
       - run: php tests/command-execution-smoke.php
+      - run: php tests/worker-pool-resilience-smoke.php
       - run: vendor/bin/phpunit
