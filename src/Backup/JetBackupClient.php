@@ -6,7 +6,7 @@ use AfazTech\LinOps\ControlPanel\HostingValidation;
 /** Read-only JetBackup 5 API; raw results may contain sensitive destination configuration. */
 final class JetBackupClient
 {
-    private const FUNCTIONS=['listDestinations','listBackupJobs','listSchedules','listAccounts','listBackups'];
+    private const FUNCTIONS=['listDestinations','listBackupJobs','listSchedules','listAccounts','listBackups','listBackupForTypeName'];
     private const PAGE=100;
     private const MAX_PAGES=100;
     public function __construct(private \Closure $ssh){}
