@@ -386,3 +386,24 @@ MIT. See [LICENSE](LICENSE).
 Native SSH `suUser` / `suPassword` options support captured commands and interactive shells (`openPtySession` / `openShell`). Passwords are sent only to a detected PAM prompt over the authenticated PTY. Captured commands preserve stdout/stderr using private temporary files and bounded framing. A failed/ambiguous elevation never runs commands as the original user. Streaming arbitrary commands with SU is explicitly unsupported; SFTP keeps the original SSH user's rights. Linux util-linux su and GNU base64 are required for captured SU. Batch callbacks are scheduled concurrently and compatible command requests are coalesced, with one serialized SSH worker per connection. Independent callbacks should not depend on execution order.
 
 For privileged SSH file inspection, `RemoteDirectoryListing::index()` accepts a successful command executor and returns a bounded, symlink-free directory index from GNU find. SFTP callers can use `DirectoryListing::sftp()` with an existing authenticated client. The backup policy and archive filtering remain outside LinOps.
+
+## Bounded parallel hosting audits
+
+`batch()` continues to serialize commands on a single SSH worker. For real concurrency use independent reusable lanes with `ParallelPool`. A lane must own its own LinOps instance; never share one instance across lanes. The caller sets both server and account limits and should start conservatively on production hosts.
+
+```php
+use AfazTech\LinOps\ParallelPool;
+$pool = new ParallelPool(10, fn () => new LinOps($config), fn (LinOps $lane) => $lane->close());
+try {
+    foreach ($pool->stream($users, fn (LinOps $lane, string $user) =>
+        $lane->hosting()->cpanelDatabaseInventories([$user])) as $index => $result) {
+        // Consume independent results as they finish; persist them outside the lane.
+    }
+} finally {
+    $pool->close();
+}
+```
+
+Each stream schedules at most the configured number of tasks, retains keyed results, isolates errors, and does not replay a failed task. An optional stop callback prevents further scheduling while draining active tasks. The pool reuses its lanes across streams. Do not close a pool while a stream is active.
+
+`HostingInspector::cpanelDatabaseInventories($users, $kinds)` frames up to ten accounts' cPanel UAPI results in one remote shell execution, using the same read-only API calls. Empty inventories and unverified inventories remain distinct. The batch is bounded; incomplete or duplicate framing cannot prove absence. `account($inventory, $user, $localSqlFallback, $cpanelInventory, true)` optionally uses validated database metadata from the same audit and combines getent/readlink/du into one SSH execution. Do not reuse stale inventories between audits. Existing methods retain their default behavior. Real-server throughput and resource pressure require benchmarking.

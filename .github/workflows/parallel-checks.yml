@@ -1,0 +1,24 @@
+name: Parallel audit checks
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'composer.json'
+      - '.github/workflows/parallel-checks.yml'
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          tools: composer
+      - run: composer install --no-interaction --prefer-dist
+      - run: php tests/hosting-batch-smoke.php
+      - run: php tests/parallel-pool-smoke.php
+      - run: php tests/jetbackup-named-smoke.php
