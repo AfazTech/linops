@@ -170,7 +170,28 @@ SH;
 set -eu
 export LC_ALL=C
 entry=$(getent passwd -- "$1")
-[[ "$entry" != *
+[[ "$entry" != *$'\n'* ]] || exit 1
+IFS=: read -r name pass uid gid gecos home shell <<< "$entry"
+[[ "$name" = "$1" && "$home" = /* && "$home" != / && ! "$home" =~ [[:cntrl:]] ]] || exit 1
+bytes=-
+if real=$(readlink -f -- "$home") && [[ "$real" = /* && "$real" != / && ! "$real" =~ [[:cntrl:]] && -d "$real" ]] && result=$(du -sb -- "$real"); then
+    size=$(printf '%s' "$result" | cut -f1)
+    if [[ "$size" =~ ^[0-9]+$ ]]; then bytes=$size; fi
+fi
+printf 'LINOPS_HOME_V1\t%s\t%s\n' "$home" "$bytes"
+SH;
+        try{
+            $raw=$this->ssh('bash -c '.escapeshellarg($script).' bash '.escapeshellarg($user),300);
+            $parts=explode("\t",$raw);
+            if(count($parts)!==3||$parts[0]!=='LINOPS_HOME_V1'||!str_starts_with($parts[1],'/')||$parts[1]==='/'||preg_match('/[\x00-\x1f\x7f]/',$parts[1]))throw new \RuntimeException('Invalid home inventory');
+            $home=$parts[1];$homeBytes=HostingValidation::bytes($parts[2]);
+            if($homeBytes===null)throw new \RuntimeException('Invalid size');
+        }catch(\Throwable){$errors[]='Home size unavailable';}
+        return ['home_path'=>$home,'home_bytes'=>$homeBytes,'errors'=>$errors];
+    }
+
+    /** Pass a validated inventory from this audit only to avoid repeating UAPI. */
+    public function discoverDatabases(array $inventory,string $user,bool $localSqlFallback=false,?array $cpanelInventory=null):array
     {
         if(!HostingValidation::user($user)||!in_array($inventory['kind']??null,['cpanel','directadmin'],true))throw new \InvalidArgumentException('Invalid account or panel');
         $dbBytes=null;$databases=[];$errors=[];
@@ -210,62 +231,6 @@ entry=$(getent passwd -- "$1")
         $home=null;$homeBytes=null;$dbBytes=null;$databases=[];$errors=[];
         $homeResult=$batchHome?$this->homeDirectoryUsageBatched($user):$this->homeDirectoryUsage($user);$home=$homeResult['home_path'];$homeBytes=$homeResult['home_bytes'];$errors=$homeResult['errors'];
         $dbResult=$this->discoverDatabases($inventory,$user,$localSqlFallback,$cpanelInventory);$dbBytes=$dbResult['database_bytes'];$databases=$dbResult['databases'];$errors=array_merge($errors,$dbResult['errors']);
-        $total=$homeBytes!==null&&$dbBytes!==null&&$homeBytes<=PHP_INT_MAX-$dbBytes?$homeBytes+$dbBytes:null;
-        return ['home_path'=>$home,'home_bytes'=>$homeBytes,'database_bytes'=>$dbBytes,'total_bytes'=>$total,'databases'=>$databases,'error'=>$errors?implode('; ',$errors):null];
-    }
-}
-\n'* ]] || exit 1
-IFS=: read -r name pass uid gid gecos home shell <<< "$entry"
-[[ "$name" = "$1" && "$home" = /* && "$home" != / && ! "$home" =~ [[:cntrl:]] ]] || exit 1
-bytes=-
-if real=$(readlink -f -- "$home") && [[ "$real" = /* && "$real" != / && ! "$real" =~ [[:cntrl:]] && -d "$real" ]] && result=$(du -sb -- "$real"); then
-    size=$(printf '%s' "$result" | cut -f1)
-    if [[ "$size" =~ ^[0-9]+$ ]]; then bytes=$size; fi
-fi
-printf 'LINOPS_HOME_V1\t%s\t%s\n' "$home" "$bytes"
-SH;
-        try{
-            $raw=$this->ssh('bash -c '.escapeshellarg($script).' bash '.escapeshellarg($user),300);
-            $parts=explode("\t",$raw);
-            if(count($parts)!==3||$parts[0]!=='LINOPS_HOME_V1'||!str_starts_with($parts[1],'/')||$parts[1]==='/'||preg_match('/[\x00-\x1f\x7f]/',$parts[1]))throw new \RuntimeException('Invalid home inventory');
-            $home=$parts[1];$homeBytes=HostingValidation::bytes($parts[2]);
-            if($homeBytes===null)throw new \RuntimeException('Invalid size');
-        }catch(\Throwable){$errors[]='Home size unavailable';}
-        return ['home_path'=>$home,'home_bytes'=>$homeBytes,'errors'=>$errors];
-    }
-
-    /** Pass a validated inventory from this audit only to avoid repeating UAPI. */
-    public function discoverDatabases(array $inventory,string $user,bool $localSqlFallback=false,?array $cpanelInventory=null):array
-    {
-        if(!HostingValidation::user($user)||!in_array($inventory['kind']??null,['cpanel','directadmin'],true))throw new \InvalidArgumentException('Invalid account or panel');
-        $dbBytes=null;$databases=[];$errors=[];
-        try{
-            if($inventory['kind']==='cpanel'){
-                $data=$this->json($this->ssh('/usr/local/cpanel/bin/uapi --output=json --user='.escapeshellarg($user).' Mysql list_databases'));
-                if((int)($data['result']['status']??0)!==1||!is_array($data['result']['data']??null))throw new \RuntimeException('UAPI failed');
-                $list=$data['result']['data'];$field='disk_usage';
-            }else{$list=$this->daDatabases($inventory,$user);$field='sizeBytes';}
-            if(!array_is_list($list)||count($list)>10000)throw new \RuntimeException('Database inventory malformed');
-            $sum=0;$known=true;$seen=[];
-            foreach($list as $db){
-                $name=$db['database']??null;
-                if(!is_string($name)||$name===''||strlen($name)>255||isset($seen[$name]))throw new \RuntimeException('Database inventory malformed');
-                $seen[$name]=true;$size=HostingValidation::bytes($db[$field]??null);
-                $source=$inventory['kind']==='directadmin'?'local_mysql_estimate':$inventory['kind'];
-                if($size===null&&$localSqlFallback){$size=$this->localDatabaseSizes()[$name]??null;if($size!==null)$source='local_mysql_estimate';}
-                $databases[]=['name'=>$name,'size'=>$size,'source'=>$source];
-                if($size===null||$sum>PHP_INT_MAX-$size)$known=false;else $sum+=$size;
-            }
-            if($known)$dbBytes=$sum;else $errors[]='Database size incomplete';
-        }catch(\Throwable){$errors[]='Database inventory unavailable';$dbBytes=null;}
-        return ['database_bytes'=>$dbBytes,'databases'=>$databases,'errors'=>$errors];
-    }
-    public function account(array $inventory,string $user,bool $localSqlFallback=false):array
-    {
-        if(!HostingValidation::user($user))throw new \InvalidArgumentException('Invalid account');
-        $home=null;$homeBytes=null;$dbBytes=null;$databases=[];$errors=[];
-        $homeResult=$this->homeDirectoryUsage($user);$home=$homeResult['home_path'];$homeBytes=$homeResult['home_bytes'];$errors=$homeResult['errors'];
-        $dbResult=$this->discoverDatabases($inventory,$user,$localSqlFallback);$dbBytes=$dbResult['database_bytes'];$databases=$dbResult['databases'];$errors=array_merge($errors,$dbResult['errors']);
         $total=$homeBytes!==null&&$dbBytes!==null&&$homeBytes<=PHP_INT_MAX-$dbBytes?$homeBytes+$dbBytes:null;
         return ['home_path'=>$home,'home_bytes'=>$homeBytes,'database_bytes'=>$dbBytes,'total_bytes'=>$total,'databases'=>$databases,'error'=>$errors?implode('; ',$errors):null];
     }
