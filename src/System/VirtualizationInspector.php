@@ -107,10 +107,14 @@ SH;
 
         $result = $this->executor->executeSingle($config, $script, 15.0);
 
+        $output = $result->requireStdout('Virtualization detection');
+        if (!str_ends_with(rtrim($output), "===end===")) {
+            throw new \AfazTech\LinOps\Exception\LinOpsException('Virtualization probe incomplete.');
+        }
         $sections = [];
         $current = null;
 
-        foreach (explode("\n", (string) $result->stdout) as $line) {
+        foreach (explode("\n", $output) as $line) {
             if (preg_match('/^===(\w+)===$/', $line, $m) === 1) {
                 $current = $m[1];
                 $sections[$current] = '';

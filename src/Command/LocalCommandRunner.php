@@ -67,10 +67,10 @@ final class LocalCommandRunner
             : new CompositeCancellation($cancellation, $timeoutCancellation);
 
         try {
-            $stdoutFuture = async(fn (): string => $this->readCapped($process->getStdout(), $effective));
-            $stderrFuture = async(fn (): string => $this->readCapped($process->getStderr(), $effective));
+            $stdoutFuture = async(fn (): array => $this->readCapped($process->getStdout(), $effective));
+            $stderrFuture = async(fn (): array => $this->readCapped($process->getStderr(), $effective));
 
-            [$stdout, $stderr] = await([$stdoutFuture, $stderrFuture], $effective);
+            [[$stdout, $stdoutTruncated], [$stderr, $stderrTruncated]] = await([$stdoutFuture, $stderrFuture], $effective);
             $exitCode = $process->join($effective);
 
             return new CommandResult(
@@ -79,6 +79,8 @@ final class LocalCommandRunner
                 stdout: $stdout,
                 stderr: $stderr,
                 exitCode: $exitCode,
+                stdoutTruncated: $stdoutTruncated,
+                stderrTruncated: $stderrTruncated,
                 duration: microtime(true) - $start,
             );
         } catch (\Throwable $e) {
@@ -105,7 +107,7 @@ final class LocalCommandRunner
      * Drain the stream fully so the child process can exit, but keep only
      * the first $maxOutputBytes bytes.
      */
-    private function readCapped(ReadableStream $stream, Cancellation $cancellation): string
+    private function readCapped(ReadableStream $stream, Cancellation $cancellation): array
     {
         $buffer = '';
         $truncated = false;
@@ -122,6 +124,6 @@ final class LocalCommandRunner
             }
         }
 
-        return $buffer;
+        return [$buffer, $truncated];
     }
 }

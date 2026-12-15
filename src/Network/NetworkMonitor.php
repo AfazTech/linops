@@ -81,9 +81,10 @@ final class NetworkMonitor
     private function readCounters(ServerConfig $config): array
     {
         $result = $this->executor->executeSingle($config, 'cat /proc/net/dev');
+        $output = $result->requireStdout('Interface counters inspection');
         $counters = [];
 
-        foreach (explode("\n", (string) $result->stdout) as $line) {
+        foreach (explode("\n", $output) as $line) {
             if (!str_contains($line, ':')) {
                 continue;
             }

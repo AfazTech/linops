@@ -146,7 +146,12 @@ final class ControlPanelDetector
             $script[] = sprintf('printf \'VER:%%s:%%s\\n\' %s "$v"', escapeshellarg($slug));
         }
 
+        $script[] = 'printf "%s\\n" LINOPS_PANEL_PROBE_END';
         $result = $this->executor->executeSingle($config, implode("\n", $script), 60.0);
+        $output = $result->requireStdout('Control panel detection');
+        if (!str_ends_with(rtrim($output), "\nLINOPS_PANEL_PROBE_END") && trim($output) !== 'LINOPS_PANEL_PROBE_END') {
+            throw new \AfazTech\LinOps\Exception\LinOpsException('Control panel probe incomplete.');
+        }
 
         $evidence = [
             'paths' => [],
@@ -155,7 +160,7 @@ final class ControlPanelDetector
             'versions' => [],
         ];
 
-        foreach (explode("\n", (string) $result->stdout) as $line) {
+        foreach (explode("\n", $output) as $line) {
             $line = trim($line);
             if ($line === '') {
                 continue;

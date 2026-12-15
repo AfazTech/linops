@@ -100,13 +100,16 @@ final class PhpseclibTransport implements SshTransportInterface
                         continue;
                     }
                     $stdout = $this->ssh->exec($command);
-                    $exitCode = $this->ssh->getExitStatus();
+                    $status = $this->ssh->getExitStatus();
+                    $exitCode = is_int($status) ? $status : null;
+                    $timedOut = $this->ssh->isTimeout();
                     $results[] = new CommandResult(
                         command: $command,
-                        success: $exitCode === 0,
+                        success: !$timedOut && $exitCode === 0 && is_string($stdout),
                         stdout: is_string($stdout) ? $stdout : null,
                         stderr: $this->ssh->getStdError(),
-                        exitCode: $exitCode,
+                        exitCode: $timedOut ? null : $exitCode,
+                        error: $timedOut ? 'SSH command timed out.' : ($exitCode === null || !is_string($stdout) ? 'SSH command status or output unavailable.' : null),
                         duration: microtime(true) - $start,
                     );
                 } catch (\Throwable $e) {

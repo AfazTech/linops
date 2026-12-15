@@ -22,3 +22,6 @@ jobs:
       - run: php tests/hosting-batch-smoke.php
       - run: php tests/parallel-pool-smoke.php
       - run: php tests/jetbackup-named-smoke.php
+
+      - run: php tests/command-execution-smoke.php
+      - run: vendor/bin/phpunit

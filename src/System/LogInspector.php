@@ -28,11 +28,7 @@ final class LogInspector
             sprintf('last -F -n %d 2>/dev/null', max(1, $limit)),
         );
 
-        if (!$result->success) {
-            return [];
-        }
-
-        return $this->parseLastOutput((string) $result->stdout, true);
+        return $this->parseLastOutput($result->requireStdout('Login history inspection'), true);
     }
 
     /**
@@ -45,11 +41,7 @@ final class LogInspector
             sprintf('lastb -F -n %d 2>/dev/null', max(1, $limit)),
         );
 
-        if (!$result->success) {
-            return [];
-        }
-
-        return $this->parseLastOutput((string) $result->stdout, false);
+        return $this->parseLastOutput($result->requireStdout('Failed login history inspection'), false);
     }
 
     /**

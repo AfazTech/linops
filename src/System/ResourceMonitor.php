@@ -35,13 +35,12 @@ final class ResourceMonitor
     public function getCpuLoad(ServerConfig $config, float $sampleInterval = 1.0): CpuLoadInfo
     {
         $command = sprintf(
-            'cat /proc/loadavg; echo "---"; grep -c ^processor /proc/cpuinfo; echo "---"; grep \'^cpu \' /proc/stat; sleep %s; echo "---"; grep \'^cpu \' /proc/stat',
+            'set -e; cat /proc/loadavg; echo "---"; grep -c ^processor /proc/cpuinfo; echo "---"; grep \'^cpu \' /proc/stat; sleep %s; echo "---"; grep \'^cpu \' /proc/stat',
             max(0.1, $sampleInterval),
         );
 
         $result = $this->executor->executeSingle($config, $command, $sampleInterval + 5.0);
-        if(!$result->success)throw new \RuntimeException('CPU data unavailable.');
-        $output = (string) $result->stdout;
+        $output = $result->requireStdout('CPU load inspection');
         $sections = explode('---', $output);
 
         $loadParts = preg_split('/\s+/', trim($sections[0] ?? ''));
@@ -103,10 +102,10 @@ final class ResourceMonitor
     public function getMemory(ServerConfig $config): MemoryInfo
     {
         $result = $this->executor->executeSingle($config, 'cat /proc/meminfo');
-        if(!$result->success)throw new \RuntimeException('Memory data unavailable.');
+        $output = $result->requireStdout('Memory inspection');
         $values = [];
 
-        foreach (explode("\n", (string) $result->stdout) as $line) {
+        foreach (explode("\n", $output) as $line) {
             if (preg_match('/^(\w+):\s+(\d+)\s*kB$/', trim($line), $matches) === 1) {
                 $values[$matches[1]] = (int) $matches[2] * 1024;
             }
@@ -150,16 +149,14 @@ final class ResourceMonitor
         bool $localOnly = false,
     ): array {
         $result = $this->executor->executeSingle($config, 'LC_ALL=C df '.($localOnly?'-lPTk':'-PTk'));
-        if (!$result->success) {
-            return [];
-        }
+        $output = $result->requireStdout('Disk inspection');
 
         $inodeMap = $this->readInodes($config,$localOnly);
 
         $disks = [];
         $seen = [];
 
-        $lines = explode("\n", trim((string) $result->stdout));
+        $lines = explode("\n", trim($output));
         array_shift($lines);
 
         foreach ($lines as $line) {
@@ -221,12 +218,14 @@ final class ResourceMonitor
     private function readInodes(ServerConfig $config,bool $localOnly=false): array
     {
         $result = $this->executor->executeSingle($config, 'LC_ALL=C df '.($localOnly?'-liP':'-iP'));
-        if (!$result->success) {
+        // Inodes are optional; unknown values remain null on otherwise verified disks.
+        if (!$result->hasCompleteOutput()) {
             return [];
         }
+        $output = $result->stdout;
 
         $map = [];
-        $lines = explode("\n", trim((string) $result->stdout));
+        $lines = explode("\n", trim($output));
         array_shift($lines);
 
         foreach ($lines as $line) {

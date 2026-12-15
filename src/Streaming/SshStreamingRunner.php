@@ -181,7 +181,8 @@ final class SshStreamingRunner implements StreamingRunnerInterface, PtySessionRu
                         $data = $this->decodeChunk($msg);
                         $onChunk((string) ($msg['stream'] ?? 'stdout'), $data);
                     } elseif ($type === 'exit') {
-                        $exitCode = (int) ($msg['code'] ?? 0);
+                        if (!is_int($msg['code'] ?? null)) throw new WorkerException('Streaming exit status unavailable.');
+                        $exitCode = $msg['code'];
                         break 2;
                     } elseif ($type === 'error') {
                         throw new WorkerException((string) ($msg['message'] ?? 'Streaming worker error'));

@@ -38,6 +38,8 @@ final class ProcessRunner
         $stdout = '';
         $stderr = '';
         $timedOut = false;
+        $stdoutTruncated = false;
+        $stderrTruncated = false;
         $deadline = $start + $timeout;
 
         while (true) {
@@ -46,9 +48,11 @@ final class ProcessRunner
             $stderr .= (string) stream_get_contents($pipes[2]);
 
             if (strlen($stdout) > $maxOutputBytes) {
+                $stdoutTruncated = true;
                 $stdout = substr($stdout, 0, $maxOutputBytes);
             }
             if (strlen($stderr) > $maxOutputBytes) {
+                $stderrTruncated = true;
                 $stderr = substr($stderr, 0, $maxOutputBytes);
             }
 
@@ -69,6 +73,10 @@ final class ProcessRunner
 
         $stdout .= (string) stream_get_contents($pipes[1]);
         $stderr .= (string) stream_get_contents($pipes[2]);
+        $stdoutTruncated = $stdoutTruncated || strlen($stdout) > $maxOutputBytes;
+        $stderrTruncated = $stderrTruncated || strlen($stderr) > $maxOutputBytes;
+        $stdout = substr($stdout, 0, $maxOutputBytes);
+        $stderr = substr($stderr, 0, $maxOutputBytes);
         fclose($pipes[1]);
         fclose($pipes[2]);
         proc_close($process);
@@ -81,6 +89,8 @@ final class ProcessRunner
             exitCode: $exitCode,
             duration: microtime(true) - $start,
             error: $timedOut ? 'Command timed out.' : null,
+            stdoutTruncated: $stdoutTruncated,
+            stderrTruncated: $stderrTruncated,
         );
     }
 }

@@ -14,12 +14,26 @@ final class CommandResult
         public readonly ?int $exitCode = null,
         public readonly float $duration = 0.0,
         public readonly ?string $error = null,
+        public readonly bool $stdoutTruncated = false,
+        public readonly bool $stderrTruncated = false,
     ) {
     }
 
-    /**
-     * @return array<string, mixed>
-     */
+    /** Confirmed success with non-truncated captured stdout. */
+    public function hasCompleteOutput(): bool
+    {
+        return $this->success && $this->exitCode === 0 && $this->stdout !== null && !$this->stdoutTruncated;
+    }
+
+    public function requireStdout(string $operation): string
+    {
+        if (!$this->hasCompleteOutput()) {
+            throw new \AfazTech\LinOps\Exception\CommandExecutionException($operation, $this->exitCode, $this->stdoutTruncated);
+        }
+        return $this->stdout;
+    }
+
+    /** @return array<string, mixed> */
     public function toArray(): array
     {
         return get_object_vars($this);
@@ -45,6 +59,8 @@ final class CommandResult
             exitCode: isset($data['exitCode']) ? (int) $data['exitCode'] : null,
             duration: (float) ($data['duration'] ?? 0.0),
             error: isset($data['error']) ? (string) $data['error'] : null,
+            stdoutTruncated: ($data['stdoutTruncated'] ?? false) === true,
+            stderrTruncated: ($data['stderrTruncated'] ?? false) === true,
         );
     }
 }

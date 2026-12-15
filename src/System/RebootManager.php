@@ -50,7 +50,7 @@ final class RebootManager
     private function getRunningKernel(ServerConfig $config): ?string
     {
         $result = $this->executor->executeSingle($config, 'uname -r 2>/dev/null');
-        $kernel = trim((string) $result->stdout);
+        $kernel = trim($result->requireStdout('Reboot inspection'));
 
         return $kernel !== '' ? $kernel : null;
     }
@@ -64,7 +64,7 @@ final class RebootManager
         };
 
         $result = $this->executor->executeSingle($config, $command);
-        $kernel = trim((string) $result->stdout);
+        $kernel = trim($result->requireStdout('Reboot inspection'));
 
         return $kernel !== '' ? $kernel : null;
     }
@@ -80,7 +80,7 @@ final class RebootManager
             . 'else echo "NO_TOOL"; fi';
 
         $result = $this->executor->executeSingle($config, $command);
-        $output = (string) $result->stdout;
+        $output = $result->requireStdout('Reboot requirement inspection');
 
         if (str_contains($output, 'NO_TOOL')) {
             return false;
@@ -100,6 +100,8 @@ final class RebootManager
             '[ -f /var/run/reboot-required ] && echo yes || echo no',
         );
 
-        return trim((string) $result->stdout) === 'yes';
+        $output = trim($result->requireStdout('Reboot inspection'));
+        if (!in_array($output, ['yes', 'no'], true)) throw new \AfazTech\LinOps\Exception\LinOpsException('Invalid reboot marker.');
+        return $output === 'yes';
     }
 }

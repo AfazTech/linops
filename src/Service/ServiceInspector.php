@@ -24,7 +24,7 @@ final class ServiceInspector
         $command = 'systemctl list-units --type=service --all --no-legend --no-pager 2>/dev/null';
         $result = $this->executor->executeSingle($config, $command);
 
-        if (!$result->success) {
+        if (!$result->hasCompleteOutput()) {
             return [
                 new ServiceStatus(
                     name: 'systemd',
@@ -35,7 +35,7 @@ final class ServiceInspector
                     enabled: null,
                     mainPid: null,
                     supported: false,
-                    error: 'systemctl is not available on this server.',
+                    error: 'Service inventory command failed or output incomplete.',
                 ),
             ];
         }
@@ -100,7 +100,7 @@ final class ServiceInspector
         );
         $result = $this->executor->executeSingle($config, $command);
 
-        if (!$result->success || trim((string) $result->stdout) === '') {
+        if (!$result->hasCompleteOutput() || trim((string) $result->stdout) === '') {
             return new ServiceStatus(
                 name: $service,
                 description: null,
@@ -110,7 +110,7 @@ final class ServiceInspector
                 enabled: null,
                 mainPid: null,
                 supported: true,
-                error: 'Service not found or systemctl unavailable.',
+                error: 'Service status command failed or output incomplete.',
             );
         }
 
@@ -145,7 +145,7 @@ final class ServiceInspector
 
         return new ServiceRestartResult(
             service: $service,
-            success: $result->success,
+            success: $result->success && $result->exitCode === 0,
             exitCode: $result->exitCode,
             stdout: $result->stdout,
             stderr: $result->stderr,

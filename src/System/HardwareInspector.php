@@ -37,9 +37,12 @@ if command -v lscpu >/dev/null 2>&1; then LC_ALL=C lscpu -J 2>/dev/null || true;
 echo "===END==="
 SH
         );
-        if(!$result->success)return null;
+        $output = $result->requireStdout('CPU hardware inspection');
+        if (!str_ends_with(rtrim($output), "===END===")) {
+            throw new \AfazTech\LinOps\Exception\LinOpsException('CPU hardware probe incomplete.');
+        }
         $unavailable=[];
-        return self::parseCpu(self::splitSections((string)$result->stdout),$unavailable);
+        return self::parseCpu(self::splitSections($output),$unavailable);
     }
 
     private function gather(ServerConfig $config): string
@@ -92,7 +95,11 @@ SH;
 
         $result = $this->executor->executeSingle($config, $script, 45.0);
 
-        return (string) $result->stdout;
+        $output = $result->requireStdout('Hardware inspection');
+        if (!str_ends_with(rtrim($output), "===END===")) {
+            throw new \AfazTech\LinOps\Exception\LinOpsException('Hardware probe incomplete.');
+        }
+        return $output;
     }
 
     public static function parse(string $raw): HardwareInfo

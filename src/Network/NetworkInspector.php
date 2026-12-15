@@ -33,7 +33,7 @@ fi
 SH;
 
         $result = $this->executor->executeSingle($config, $command);
-        $output = trim((string) $result->stdout);
+        $output = trim($result->requireStdout('Network address inspection'));
 
         if ($output === 'UNSUPPORTED') {
             return [];
@@ -251,7 +251,7 @@ SH;
     {
         $command = 'if command -v ip >/dev/null 2>&1; then ip -j route show 2>/dev/null; fi';
         $result = $this->executor->executeSingle($config, $command);
-        $json = json_decode((string) $result->stdout, true);
+        $json = json_decode($result->requireStdout('Route inspection'), true);
 
         if (!is_array($json)) {
             return [];
@@ -275,10 +275,11 @@ SH;
     public function getDnsConfig(ServerConfig $config): DnsConfigInfo
     {
         $result = $this->executor->executeSingle($config, 'cat /etc/resolv.conf 2>/dev/null');
+        $output = $result->requireStdout('DNS configuration inspection');
         $nameservers = [];
         $search = [];
 
-        foreach (explode("\n", (string) $result->stdout) as $line) {
+        foreach (explode("\n", $output) as $line) {
             $line = trim($line);
             if (str_starts_with($line, 'nameserver ')) {
                 $nameservers[] = trim(substr($line, 11));
@@ -290,7 +291,7 @@ SH;
         return new DnsConfigInfo(
             nameservers: $nameservers,
             searchDomains: $search,
-            source: $result->success ? '/etc/resolv.conf' : null,
+            source: '/etc/resolv.conf',
             hosts: $this->getHostsEntries($config),
         );
     }
@@ -301,9 +302,10 @@ SH;
     private function getHostsEntries(ServerConfig $config): array
     {
         $result = $this->executor->executeSingle($config, 'cat /etc/hosts 2>/dev/null');
+        $output = $result->requireStdout('Hosts file inspection');
         $entries = [];
 
-        foreach (explode("\n", (string) $result->stdout) as $line) {
+        foreach (explode("\n", $output) as $line) {
             $line = trim($line);
             if ($line === '' || str_starts_with($line, '#')) {
                 continue;

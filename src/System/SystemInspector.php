@@ -40,7 +40,8 @@ printf '%s\n' "$hostname" "$os_name" "$os_id" "$os_version" "$kernel" "$arch" "$
 SH;
 
         $result = $this->executor->executeSingle($config, $command);
-        $lines = $result->success ? explode("\n", trim((string) $result->stdout)) : [];
+        $lines = explode("\n", trim($result->requireStdout('Host inspection')));
+        if (count($lines) !== 9) throw new \AfazTech\LinOps\Exception\LinOpsException('Host inventory incomplete.');
 
         $get = static fn (int $index, string $default = 'unknown'): string =>
             isset($lines[$index]) && trim($lines[$index]) !== '' ? trim($lines[$index]) : $default;
@@ -62,7 +63,7 @@ SH;
     {
         $command = 'if [ -r /etc/os-release ]; then . /etc/os-release; echo "${ID:-}"; fi';
         $result = $this->executor->executeSingle($config, $command);
-        $id = strtolower(trim((string) $result->stdout));
+        $id = strtolower(trim($result->requireStdout('OS family detection')));
 
         return match (true) {
             in_array($id, ['rhel', 'centos', 'rocky', 'almalinux', 'fedora', 'ol', 'oracle'], true)

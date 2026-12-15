@@ -117,10 +117,7 @@ final class LinOps
     private function completeOutput(string $command,int $timeout=120): string
     {
         $result=$this->execute($command,$timeout);
-        if (!$result->success || $result->exitCode !== 0 || !is_string($result->stdout)) {
-            throw new \RuntimeException('Remote operation failed.');
-        }
-        return $result->stdout;
+        return $result->requireStdout('Remote operation');
     }
 
     public function hosting(): \AfazTech\LinOps\ControlPanel\HostingInspector
@@ -213,7 +210,7 @@ final class LinOps
 
         return new ServiceRestartResult(
             service: 'reboot',
-            success: $result->success,
+            success: $result->success && $result->exitCode === 0,
             exitCode: $result->exitCode,
             stdout: $result->stdout,
             stderr: $result->stderr,

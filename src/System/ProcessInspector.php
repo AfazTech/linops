@@ -26,12 +26,10 @@ final class ProcessInspector
             'ps -eo pid,ppid,user,pcpu,pmem,rss,stat,args --no-headers 2>/dev/null',
         );
 
-        if (!$result->success) {
-            return [];
-        }
+        $output = $result->requireStdout('Process inspection');
 
         $processes = [];
-        foreach (explode("\n", (string) $result->stdout) as $line) {
+        foreach (explode("\n", $output) as $line) {
             $line = rtrim($line);
             if ($line === '') {
                 continue;
@@ -67,16 +65,16 @@ final class ProcessInspector
     {
         $result = $this->executor->executeSingle($config, 'ss -tulpnH 2>/dev/null');
 
-        if ($result->success && trim((string) $result->stdout) !== '') {
-            return $this->parseSs((string) $result->stdout);
+        if ($result->hasCompleteOutput()) {
+            return $this->parseSs($result->stdout);
+        }
+        // Retry only a known command failure, never an unknown SSH outcome or truncated result.
+        if ($result->exitCode === null || $result->exitCode < 0 || $result->exitCode === 0 || $result->stdoutTruncated) {
+            $result->requireStdout('Listening ports inspection');
         }
 
         $result = $this->executor->executeSingle($config, 'netstat -tulpn 2>/dev/null');
-        if (!$result->success) {
-            return [];
-        }
-
-        return $this->parseNetstat((string) $result->stdout);
+        return $this->parseNetstat($result->requireStdout('Listening ports inspection'));
     }
 
     /**
