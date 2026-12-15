@@ -20,6 +20,17 @@ try{
     $early=$pool->stream(range(1,10),static function()use(&$active):int{$active++;try{delay(0.01);return 1;}finally{$active--;}});
     foreach($early as $result)break;
     unset($early);
-    check($active===0,'abandoned stream drains outstanding tasks');
+    $pool->drain();
+    check($active===0,'explicit drain after abandoned stream does not switch fibers in destructor');
+    $early=$pool->stream(range(1,10),static function()use(&$active):int{$active++;try{delay(0.02);return 1;}finally{$active--;}});
+    foreach($early as $result)break;
+    unset($early);
+    $res=iterator_to_array($pool->stream(['next'=>1],static function()use(&$active):int{if($active!==0)throw new RuntimeException('old lane still running');return 42;}));
+    check($res['next']['success']&&$res['next']['value']===42,'new stream drains abandoned work before reusing lanes');
+    try{
+        foreach($pool->stream(range(1,10),static function()use(&$active):int{$active++;try{delay(0.02);return 1;}finally{$active--;}}) as $result)throw new LogicException('consumer stopped');
+    }catch(LogicException $e){if($e->getMessage()!=='consumer stopped')throw $e;}
+    $pool->drain();
+    check($active===0,'consumer exception can safely drain pending tasks');
 }finally{$pool->close();}
 check($disposed===3,'all reusable lanes disposed');

@@ -404,6 +404,6 @@ try {
 }
 ```
 
-Each stream schedules at most the configured number of tasks, retains keyed results, isolates errors, and does not replay a failed task. An optional stop callback prevents further scheduling while draining active tasks. The pool reuses its lanes across streams. Do not close a pool while a stream is active.
+Each stream schedules at most the configured number of tasks, retains keyed results, isolates errors, and does not replay a failed task. An optional stop callback prevents further scheduling while draining active tasks. The pool reuses its lanes across streams. Do not close a pool while a stream is active. If you break out of a stream, release the generator (unset it if stored in a variable), then call drain() or close() from normal execution. Pending work is also drained before a new stream starts. Generator destruction does not perform asynchronous waits.
 
 `HostingInspector::cpanelDatabaseInventories($users, $kinds)` frames up to ten accounts' cPanel UAPI results in one remote shell execution, using the same read-only API calls. Empty inventories and unverified inventories remain distinct. The batch is bounded; incomplete or duplicate framing cannot prove absence. `account($inventory, $user, $localSqlFallback, $cpanelInventory, true)` optionally uses validated database metadata from the same audit and combines getent/readlink/du into one SSH execution. Do not reuse stale inventories between audits. Existing methods retain their default behavior. Real-server throughput and resource pressure require benchmarking.
