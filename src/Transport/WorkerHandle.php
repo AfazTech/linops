@@ -97,6 +97,12 @@ final class WorkerHandle
         $this->invalid = true;
 
         try {
+            $this->process->getStdin()->close();
+        } catch (\Throwable) {
+            // Pipe may already be closed.
+        }
+
+        try {
             if ($this->process->isRunning()) {
                 $this->process->kill();
             }

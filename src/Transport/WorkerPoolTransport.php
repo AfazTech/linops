@@ -12,10 +12,9 @@ use AfazTech\LinOps\ServerConfig;
 use Amp\Cancellation;
 use Amp\CompositeCancellation;
 use Amp\CancelledException;
-use Amp\TimeoutCancellation;
+use AfazTech\LinOps\Support\DeadlineCancellation;
 use Amp\Process\Process;
-use Amp\Sync\LocalMutex;
-use Amp\Sync\LocalSemaphore;
+use AfazTech\LinOps\Support\CancellableSemaphore;
 use Amp\Sync\Semaphore;
 
 /**
@@ -33,25 +32,31 @@ final class WorkerPoolTransport
     /** @var array<string, true> */
     private array $active = [];
 
-    /** @var array<string, LocalMutex> */
+    /** @var array<string, CancellableSemaphore> */
     private array $mutexes = [];
 
     /** @var list<string> */
     private array $lru = [];
 
-    private readonly LocalSemaphore $capacity;
+    private readonly CancellableSemaphore $capacity;
+
+    /** Serializes registry mutation across yielding process starts and closes. */
+    private readonly CancellableSemaphore $registryMutex;
 
     public function __construct(
         private readonly int $maxWorkers = 10,
         private readonly string $phpBinary = PHP_BINARY,
         private readonly ?string $workerScript = null,
-        private readonly Semaphore $semaphore = new LocalSemaphore(10),
+        private readonly Semaphore $semaphore = new CancellableSemaphore(10),
         private readonly ?float $queueTimeout = null,
+        private readonly ?float $sftpTimeout = null,
     ) {
-        if ($maxWorkers < 1 || ($queueTimeout !== null && (!is_finite($queueTimeout) || $queueTimeout <= 0))) {
-            throw new \InvalidArgumentException('Invalid worker pool capacity or queue timeout.');
+        if ($maxWorkers < 1 || ($queueTimeout !== null && (!is_finite($queueTimeout) || $queueTimeout <= 0))
+            || ($sftpTimeout !== null && (!is_finite($sftpTimeout) || $sftpTimeout <= 0))) {
+            throw new \InvalidArgumentException('Invalid worker pool capacity or timeout.');
         }
-        $this->capacity = new LocalSemaphore($maxWorkers);
+        $this->capacity = new CancellableSemaphore($maxWorkers);
+        $this->registryMutex = new CancellableSemaphore(1);
     }
 
     /**
@@ -153,10 +158,10 @@ final class WorkerPoolTransport
     ): array {
         $queuedAt = hrtime(true);
         $key = $config->getConnectionKey();
-        $mutex = $this->mutexes[$key] ??= new LocalMutex();
-        $queueTimer = $this->queueTimeout === null ? null : new TimeoutCancellation($this->queueTimeout);
+        $mutex = $this->mutexes[$key] ??= new CancellableSemaphore(1);
+        $queueTimer = $this->queueTimeout === null ? null : new DeadlineCancellation($this->queueTimeout);
         $queueCancellation = self::combine($cancellation, $queueTimer);
-        $mutexLock = $capacityLock = $semLock = null;
+        $mutexLock = $capacityLock = $semLock = $registryLock = null;
         $handle = null;
         $startedAt = null;
         $queueMs = null;
@@ -165,10 +170,12 @@ final class WorkerPoolTransport
             // Waiters on the same connection must not reserve global worker slots.
             $mutexLock = $mutex->acquire($queueCancellation);
             $capacityLock = $this->capacity->acquire($queueCancellation);
-            $semLock = $this->semaphore->acquire($queueCancellation);
+            $semLock = CancellableSemaphore::acquireFrom($this->semaphore, $queueCancellation);
+            $registryLock = $this->registryMutex->acquire($queueCancellation);
             $queueCancellation?->throwIfRequested();
             $queueMs = (int) ((hrtime(true) - $queuedAt) / 1000000);
             $startedAt = hrtime(true);
+            $queueCancellation = $queueTimer = null;
             $this->active[$key] = true;
 
             // Start the execution watchdog only after obtaining all locks.
@@ -178,21 +185,47 @@ final class WorkerPoolTransport
             if (($payload['type'] ?? null) === 'execute') {
                 $timeout = (float) ($payload['timeout'] ?? $config->commandTimeout);
                 if (is_finite($timeout) && $timeout > 0) {
-                    $executionTimer = new TimeoutCancellation(
+                    $executionTimer = new DeadlineCancellation(
                         2 * $config->connectionTimeout + max(1, count($payload['commands'] ?? [])) * ($timeout + 10) + 10
                     );
                 }
+            } elseif ($this->sftpTimeout !== null) {
+                $executionTimer = new DeadlineCancellation($this->sftpTimeout);
+            } elseif (in_array($payload['type'] ?? null, ['sftp_list', 'sftp_read'], true)) {
+                // Metadata must not hold a worker indefinitely. Transfers retain
+                // their existing semantics unless an explicit SFTP deadline is set.
+                $executionTimer = new DeadlineCancellation(
+                    2 * $config->connectionTimeout + $config->commandTimeout + 10
+                );
             }
             $executionCancellation = self::combine($cancellation, $executionTimer);
-            $handle = $this->acquireWorker($config);
+            $handle = $this->acquireWorker($config, $executionCancellation);
+            $registryLock->release();
+            $registryLock = null;
 
             $request = json_encode(
                 $payload + ['config' => $config->toArray()],
                 JSON_THROW_ON_ERROR,
             ) . "\n";
 
-            $handle->process->getStdin()->write($request);
-            $line = $handle->readLine($executionCancellation);
+            // WritableStream::write has no cancellation argument. Closing stdin
+            // and killing the process also interrupts a backpressured write.
+            $executionCancellation?->throwIfRequested();
+            $subscription = $executionCancellation?->subscribe(static function () use ($handle): void {
+                $handle->invalidate();
+            });
+            try {
+                $handle->process->getStdin()->write($request);
+                $line = $handle->readLine($executionCancellation);
+                $executionCancellation?->throwIfRequested();
+            } catch (\Throwable $e) {
+                $executionCancellation?->throwIfRequested();
+                throw $e;
+            } finally {
+                if ($subscription !== null) {
+                    $executionCancellation->unsubscribe($subscription);
+                }
+            }
             $decoded = json_decode($line, true);
             $executionMs = (int) ((hrtime(true) - $startedAt) / 1000000);
 
@@ -245,6 +278,7 @@ final class WorkerPoolTransport
             if ($startedAt !== null) {
                 unset($this->active[$key]);
             }
+            $registryLock?->release();
             $semLock?->release();
             $capacityLock?->release();
             $mutexLock?->release();
@@ -256,7 +290,7 @@ final class WorkerPoolTransport
         return $a === null ? $b : ($b === null ? $a : new CompositeCancellation($a, $b));
     }
 
-    private function acquireWorker(ServerConfig $config): WorkerHandle
+    private function acquireWorker(ServerConfig $config, ?Cancellation $cancellation): WorkerHandle
     {
         $key = $config->getConnectionKey();
 
@@ -277,19 +311,20 @@ final class WorkerPoolTransport
             throw new WorkerException('Worker capacity exhausted.');
         }
 
-        $handle = $this->spawnWorker();
+        $cancellation?->throwIfRequested();
+        $handle = $this->spawnWorker($cancellation);
         $this->workers[$key] = $handle;
         $this->touch($key);
 
         return $handle;
     }
 
-    private function spawnWorker(): WorkerHandle
+    private function spawnWorker(?Cancellation $cancellation): WorkerHandle
     {
         $script = $this->workerScript
             ?? dirname(__DIR__, 2) . '/src/Transport/Worker/worker.php';
 
-        $process = Process::start([$this->phpBinary, $script]);
+        $process = Process::start([$this->phpBinary, $script], cancellation: $cancellation);
         $process->getStdin()->reference();
 
         return new WorkerHandle($process);
