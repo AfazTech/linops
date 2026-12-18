@@ -381,11 +381,43 @@ MIT. See [LICENSE](LICENSE).
 
 `batch(['host' => fn(LinOps $l) => $l->getHostInfo(), 'memory' => fn(LinOps $l) => $l->getMemory()])` executes named operations on the same instance and worker. Results keep their original types. It reuses the SSH connection and coalesces compatible independent command requests into one worker request per wave. Commands still execute serially on the shared SSH channel and it does not promise simultaneous channels. A failed operation is reported separately. `hosting()` provides read-only account, home and database metadata for cPanel and DirectAdmin over SSH; DirectAdmin database attribution is inferred from username prefixes and sizes are estimates. `createPanelLoginUrl()` generates temporary administrator URLs (HTTP or HTTPS, never log the URL); `jetBackup()` provides read-only paginated JetBackup API data. Do not persist raw destination configuration or login URLs. Backup policy belongs to the calling application.
 
-`ServerConfig(hostKeyFingerprint: 'SHA256:...')` pins an explicit host key before authentication, independently of known_hosts. `listDirectory()` and `walkDirectory()` reuse the existing SFTP transport (local mode uses local filesystem metadata), with bounded traversal and no symlink following. SFTP does not inherit elevated shell privileges.
+`ServerConfig(hostKeyFingerprint: 'SHA256:...')` pins an explicit host key before authentication, independently of known_hosts. `listDirectory()` and `walkDirectory()` reuse the existing SFTP transport (local mode uses local filesystem metadata), with bounded traversal and no symlink following. The legacy worker-based SFTP methods do not inherit elevated shell privileges; use the dedicated session API below.
 
-Native SSH `suUser` / `suPassword` options support captured commands and interactive shells (`openPtySession` / `openShell`). Passwords are sent only to a detected PAM prompt over the authenticated PTY. Captured commands preserve stdout/stderr using private temporary files and bounded framing. A failed/ambiguous elevation never runs commands as the original user. Streaming arbitrary commands with SU is explicitly unsupported; SFTP keeps the original SSH user's rights. Linux util-linux su and GNU base64 are required for captured SU. Batch callbacks are scheduled concurrently and compatible command requests are coalesced, with one serialized SSH worker per connection. Independent callbacks should not depend on execution order.
+Native SSH `suUser` / `suPassword` options support captured commands and interactive shells (`openPtySession` / `openShell`). Passwords are sent only to a detected PAM prompt over the authenticated PTY. Captured commands preserve stdout/stderr using private temporary files and bounded framing. A failed/ambiguous elevation never runs commands as the original user. Streaming arbitrary commands with SU is explicitly unsupported. Linux util-linux su and GNU base64 are required for captured SU. Batch callbacks are scheduled concurrently and compatible command requests are coalesced, with one serialized SSH worker per connection. Independent callbacks should not depend on execution order.
 
 For privileged SSH file inspection, `RemoteDirectoryListing::index()` accepts a successful command executor and returns a bounded, symlink-free directory index from GNU find. SFTP callers can use `DirectoryListing::sftp()` with an existing authenticated client. The backup policy and archive filtering remain outside LinOps.
+
+### Privileged persistent SFTP
+
+`openSftpSession()` honors `ServerConfig::suUser` and `suPassword`. It first
+authenticates the original SSH account (including host-key verification), then
+authenticates SU and verifies the target account. A binary-safe raw PTY starts
+the remote OpenSSH sftp-server as that account; the same session handles all
+file operations, without a second SSH login or repeated SU authentication.
+
+```php
+$session = (new LinOps($config))->openSftpSession();
+try {
+    $entries = $session->listDirectory('/root');
+} finally {
+    $session->close();
+}
+```
+
+This requires Linux util-linux SU, a working PTY, and an external OpenSSH
+sftp-server binary in a standard system location. An internal-sftp-only
+installation without an external binary is not supported. Wrong SU credentials,
+identity mismatch or failed SFTP startup aborts the connection; no fallback to
+the initial SSH account. Ordinary SFTP with no SU configuration retains the
+native phpseclib client. Legacy worker-based methods are unchanged. Elevated
+sessions use synchronous SFTP v3 requests and may transfer more slowly than
+native pipelined SFTP over high-latency links. Run blocking session operations
+in a dedicated worker and close the session explicitly.
+
+`tests/su-sftp-live.php` exercises a disposable loopback SSH/SU fixture:
+ordinary login denied, invalid SU password, protected directory metadata,
+binary transfers, create/rename/copy/delete, symlink rejection and session close.
+It requires explicit fixture environment variables; never use production paths.
 
 ## Bounded parallel hosting audits
 

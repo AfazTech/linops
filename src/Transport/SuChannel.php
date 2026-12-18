@@ -11,11 +11,11 @@ final class SuChannel
 {
     private const MAX_OUTPUT=33554432;
 
-    private static function start(SSH2 $ssh,ServerConfig $config,string $script,string $marker,float $deadline):string
+    private static function start(SSH2 $ssh,ServerConfig $config,string $script,string $marker,float $deadline,string $prepare=''):string
     {
         if($config->suUser===null)throw new \LogicException('SU not configured.');
         $ready='printf "\\n%s:%s\\n" '.escapeshellarg($marker.'_READY').' "$(id -un)"';
-        $command='LC_ALL=C su --login --shell /bin/sh --command '.escapeshellarg($ready.'; '.$script).' -- '.escapeshellarg($config->suUser);
+        $command='LC_ALL=C su --login --shell /bin/sh --command '.escapeshellarg($prepare.$ready.'; '.$script).' -- '.escapeshellarg($config->suUser);
         $ssh->enablePTY();
         $ssh->setTimeout(max(0.1,min(10,$deadline-microtime(true))));
         if($ssh->exec($command)===false)throw new \RuntimeException('Unable to open SU PTY.');
@@ -94,6 +94,21 @@ final class SuChannel
             try{if($failed)$ssh->disconnect();else $ssh->reset();}catch(\Throwable){$ssh->disconnect();}
             $ssh->disablePTY();
             $ssh->setTimeout($config->commandTimeout);
+        }
+    }
+
+    /** Authenticate once, then switch the PTY to a binary-transparent SFTP stream. */
+    public static function sftp(SSH2 $ssh,ServerConfig $config):string
+    {
+        $marker='LINOPS_SU_'.bin2hex(random_bytes(16));
+        // No user-controlled shell commands or filenames. Silence server stderr on the
+        // PTY: protocol stdout must contain SFTP packets only.
+        $prepare='sftp=; for p in /usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server /usr/lib/ssh/sftp-server /usr/lib/sftp-server /usr/local/libexec/sftp-server; do if test -x "$p"; then sftp="$p"; break; fi; done; test -n "$sftp" || exit 127; stty raw -echo || exit 126; ';
+        try{
+            return self::start($ssh,$config,'exec "$sftp" 2>/dev/null',$marker,microtime(true)+$config->commandTimeout,$prepare);
+        }catch(\Throwable){
+            $ssh->disconnect();
+            throw new \RuntimeException('SU SFTP authentication, identity or server initialization failed.');
         }
     }
 

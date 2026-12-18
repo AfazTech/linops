@@ -20,12 +20,12 @@ final class DirectoryListing
             if($name==='.'||$name==='..')continue;
             if($name===''||str_contains($name,'/')||preg_match('/[\x00-\x1f\x7f\\\\]/',$name))throw new \RuntimeException('Invalid directory entry');
             $type=match($r['type']??null){1=>'file',2=>'directory',3=>'symlink',default=>'other'};
-            $rows[]=['name'=>$name,'type'=>$type,'size'=>isset($r['size'])&&is_numeric($r['size'])?(int)$r['size']:null,'mtime'=>isset($r['mtime'])&&is_numeric($r['mtime'])?(int)$r['mtime']:null];
+            $rows[]=['name'=>$name,'type'=>$type,'size'=>isset($r['size'])&&is_numeric($r['size'])?(int)$r['size']:null,'mtime'=>isset($r['mtime'])&&is_numeric($r['mtime'])?(int)$r['mtime']:null,'mode'=>isset($r['mode'])?(int)$r['mode']:null];
             if(count($rows)>$limit)throw new \RuntimeException('Directory entry limit exceeded');
         }
         return $rows;
     }
-    public static function sftp(\phpseclib3\Net\SFTP $sftp,string $path):array
+    public static function sftp(\phpseclib3\Net\SFTP|SuSftpClient $sftp,string $path):array
     {
         $path=\AfazTech\LinOps\FileSystem\DirectoryListing::path($path);
         // Reject symlink components, including the requested directory itself.

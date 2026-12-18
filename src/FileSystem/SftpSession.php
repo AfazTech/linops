@@ -10,9 +10,9 @@ use phpseclib3\Net\SFTP;
 /** Dedicated authenticated connection. Operations are synchronous; use a dedicated worker. */
 final class SftpSession
 {
-    private ?SFTP $client;
+    private SFTP|SuSftpClient|null $client;
 
-    private function __construct(SFTP $client)
+    private function __construct(SFTP|SuSftpClient $client)
     {
         $this->client = $client;
         $client->disableStatCache();
@@ -21,7 +21,7 @@ final class SftpSession
     public static function open(#[\SensitiveParameter] ServerConfig $config): self
     {
         if ($config->isLocal()) throw new \InvalidArgumentException('SFTP requires SSH configuration.');
-        $client = SshConnector::connectSftp($config);
+        $client = $config->suUser!==null ? SuSftpClient::open($config) : SshConnector::connectSftp($config);
         try {
             if ($client->pwd() === false) throw new \RuntimeException('SFTP initialization failed.');
             return new self($client);
@@ -36,7 +36,7 @@ final class SftpSession
         return $this->client !== null && $this->client->isConnected();
     }
 
-    private function connection(): SFTP
+    private function connection(): SFTP|SuSftpClient
     {
         if (!$this->isConnected()) throw new \RuntimeException('SFTP session closed.');
         return $this->client;
@@ -86,14 +86,14 @@ final class SftpSession
     public function writeFile(string $path, string $data, bool $overwrite = false): void
     {
         $path = $overwrite ? $this->existing($path, 1) : $this->absent($path);
-        if (!$this->connection()->put($path, $data)) throw new \RuntimeException('Write failed.');
+        if (!($this->connection() instanceof SuSftpClient ? $this->connection()->putFile($path, $data, SFTP::SOURCE_STRING, $overwrite) : $this->connection()->put($path, $data))) throw new \RuntimeException('Write failed.');
     }
 
     public function upload(string $localPath, string $remotePath): void
     {
         if (!is_file($localPath) || !is_readable($localPath)) throw new \InvalidArgumentException('Local file unavailable.');
         $path = $this->absent($remotePath);
-        if (!$this->connection()->put($path, $localPath, SFTP::SOURCE_LOCAL_FILE)) throw new \RuntimeException('Upload failed.');
+        if (!($this->connection() instanceof SuSftpClient ? $this->connection()->putFile($path, $localPath, SFTP::SOURCE_LOCAL_FILE, false) : $this->connection()->put($path, $localPath, SFTP::SOURCE_LOCAL_FILE))) throw new \RuntimeException('Upload failed.');
     }
 
     public function download(string $remotePath, string $localPath): void
