@@ -439,6 +439,12 @@ final class LinOps
         return \AfazTech\LinOps\FileSystem\DirectoryListing::walk($this->listDirectory(...),$path,$exclude,$maxDepth,$maxEntries,$timeout);
     }
 
+    /** Open an independent authenticated SFTP session; caller owns its lifetime. */
+    public function openSftpSession(): \AfazTech\LinOps\FileSystem\SftpSession
+    {
+        return \AfazTech\LinOps\FileSystem\SftpSession::open($this->config);
+    }
+
     // ─── Command execution ─────────────────────────────────────────────────
 
     public function execute(string $command, ?float $timeout = null): CommandResult
