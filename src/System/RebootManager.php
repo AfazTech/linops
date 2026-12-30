@@ -12,7 +12,8 @@ use AfazTech\LinOps\Support\OperatingSystemFamily;
  * Reboot detection returns a simple boolean.
  *
  * Returns true if either signal positively indicates a reboot is required:
- *   1. Latest installed kernel differs from the running kernel.
+ *   1. Latest installed kernel in the running kernel's package family differs
+ *      from the running kernel.
  *   2. The OS-specific reboot marker/tool reports a reboot is required.
  *
  * Returns false when neither signal fires, including when tools are missing.
@@ -34,7 +35,7 @@ final class RebootManager
         }
 
         $running = $this->getRunningKernel($config);
-        $installed = $this->getLatestInstalledKernel($config, $family);
+        $installed = $this->getLatestInstalledKernel($config, $family, $running);
 
         if ($running !== null && $installed !== null && $running !== $installed) {
             return true;
@@ -55,13 +56,39 @@ final class RebootManager
         return $kernel !== '' ? $kernel : null;
     }
 
-    private function getLatestInstalledKernel(ServerConfig $config, OperatingSystemFamily $family): ?string
-    {
-        $command = match ($family) {
-            OperatingSystemFamily::RHEL => 'rpm -q kernel --qf \'%{VERSION}-%{RELEASE}.%{ARCH}\n\' 2>/dev/null | sort -V | tail -1',
-            OperatingSystemFamily::DEBIAN => 'dpkg-query -W -f=\'${Package}\n\' \'linux-image-*\' 2>/dev/null | grep -E \'^linux-image-[0-9]\' | sed \'s/^linux-image-//\' | sort -V | tail -1',
-            OperatingSystemFamily::UNKNOWN => 'echo ""',
-        };
+    private function getLatestInstalledKernel(
+        ServerConfig $config,
+        OperatingSystemFamily $family,
+        ?string $runningKernel,
+    ): ?string {
+        if ($family === OperatingSystemFamily::RHEL) {
+            if ($runningKernel === null) {
+                return null;
+            }
+
+            // Match uname -r to the RPM that actually owns that kernel version.
+            // On RHEL 8+, \`kernel\` may be a meta-package whose version does not
+            // match the booted kernel; \`kernel-core\` contains the real version.
+            $inventoryResult = $this->executor->executeSingle(
+                $config,
+                'rpm -qa --qf \'%{NAME}\\t%{VERSION}-%{RELEASE}.%{ARCH}\\n\' 2>/dev/null',
+            );
+            $inventory = $inventoryResult->requireStdout('Installed kernel package inspection');
+            $packageName = RhelKernelPackageResolver::packageForRunningKernel($inventory, $runningKernel);
+            if ($packageName === null) {
+                return null;
+            }
+
+            // packageName is selected from a fixed allow-list by the resolver.
+            $command = 'rpm -q ' . escapeshellarg($packageName)
+                . ' --qf \'%{VERSION}-%{RELEASE}.%{ARCH}\\n\' 2>/dev/null | sort -V | tail -1';
+        } else {
+            $command = match ($family) {
+                OperatingSystemFamily::DEBIAN => 'dpkg-query -W -f=\'${Package}\\n\' \'linux-image-*\' 2>/dev/null | grep -E \'^linux-image-[0-9]\' | sed \'s/^linux-image-//\' | sort -V | tail -1',
+                OperatingSystemFamily::UNKNOWN => 'echo ""',
+                OperatingSystemFamily::RHEL => throw new \LogicException('RHEL kernel query should use its package resolver.'),
+            };
+        }
 
         $result = $this->executor->executeSingle($config, $command);
         $kernel = trim($result->requireStdout('Reboot inspection'));
